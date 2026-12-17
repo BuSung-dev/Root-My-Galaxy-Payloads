@@ -331,6 +331,21 @@
         "url": "https://raw.githubusercontent.com/BuSung-dev/Root-My-Galaxy-Payloads/main/kernelsu/ksud-e3q-S9280ZCS6DZF2-kdp",
         "size": 4879856
       }
+    },
+    {
+      "payloadId": "q6q-F956USQU2CYI7",
+      "displayName": "Galaxy Z Fold6 | Kernel 6.1.128",
+      "models": ["SM-F956U"],
+      "kernelVersions": ["6.1.128"],
+      "requiresFreshP0Session": true,
+      "exploit": {
+        "url": "https://raw.githubusercontent.com/BuSung-dev/Root-My-Galaxy-Payloads/main/artifacts/q6q-F956USQU2CYI7/cve-2026-43499-app.so",
+        "size": 167840
+      },
+      "kernelsu": {
+        "url": "https://raw.githubusercontent.com/BuSung-dev/Root-My-Galaxy-Payloads/main/kernelsu/ksud-q6q-F956USQU2CYI7-kdp",
+        "size": 4775312
+      }
     }
   ]
 }

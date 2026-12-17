@@ -22,6 +22,11 @@ ifeq ($(TARGET),a53x-A536EXXSNGZG3)
 API := 31
 endif
 
+ROOT_HELPER_CFLAGS :=
+ifeq ($(TARGET),q6q-F956USQU2CYI7)
+ROOT_HELPER_CFLAGS := -DKSU_KO_PATH_DEFAULT='"/data/local/tmp/kernelsu-q6q.ko"'
+endif
+
 TARGET_HEADER := src/targets/$(TARGET)/target.h
 TARGET_INCLUDE := targets/$(TARGET)/target.h
 UNAME_S := $(shell uname -s)
@@ -98,7 +103,7 @@ $(PRELOAD): $(PRELOAD_SRCS) $(TARGET_HEADER) src/offset.h src/common.h src/kerne
 	  -shared -pthread -o $@
 
 $(ROOT_HELPER): src/su_daemon.c | $(OUTDIR)
-	$(TARGET_CC) -fPIE -pie -O2 -g0 -Wall -Wextra $< -ldl -o $@
+	$(TARGET_CC) -fPIE -pie -O2 -g0 -Wall -Wextra $(ROOT_HELPER_CFLAGS) $< -ldl -o $@
 
 $(APP_PRELOAD): $(APP_PRELOAD_SRCS) $(TARGET_HEADER) src/offset.h src/common.h src/kernelsnitch/*.h | $(OUTDIR)
 	$(TARGET_CC) -DAPP_PAYLOAD=1 $(APP_TARGET_CFLAGS) -fPIC $(COMMON_CFLAGS) $(APP_PRELOAD_SRCS) \

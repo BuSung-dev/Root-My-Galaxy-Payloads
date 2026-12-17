@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <dlfcn.h>
@@ -12,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
@@ -29,7 +31,13 @@
 #define SH_PATH "/system/bin/sh"
 #define KSU_LOADER_PATH "/data/local/tmp/ksud-s25u-kdp"
 #define LOGCAT_PATH "/system/bin/logcat"
+#ifndef KSU_KO_PATH_DEFAULT
+#define KSU_KO_PATH_DEFAULT "/data/local/tmp/kernelsu.ko"
+#endif
 #define BOOTSTRAP_MARKER_CONFIG "/data/local/tmp/cve43499-root-marker-path"
+
+static int ksu_load_module(const char *path, char *msg, size_t msglen);
+static void ksu_relax_kptr(void);
 
 static uid_t allowed_client_uid = 2000;
 static char bootstrap_marker_path[PATH_MAX];
@@ -461,6 +469,23 @@ static int run_kernelsu_late_load(struct su_request *request, int conn) {
     close(conn);
     close_request_fds(request);
 
+    /* Load the target-specific module ourselves: ksud's embedded asset has a
+     * stale vermagic (ENOEXEC), while this device needs
+     * 6.1.128-android14-11-31998796-abF956USQU2CYI7 and TRIM_UNUSED_KSYMS
+     * forces us to resolve every undefined symbol against /proc/kallsyms. */
+    {
+      char load_msg[256];
+      const char *ko = getenv("CVE43499_KSU_KO");
+      if (!ko || ko[0] != '/') ko = KSU_KO_PATH_DEFAULT;
+      ksu_relax_kptr();
+      if (ksu_load_module(ko, load_msg, sizeof(load_msg)) != 0) {
+        dprintf(STDERR_FILENO, "late-load: module load FAILED path=%s %s\n",
+                ko, load_msg);
+      } else {
+        dprintf(STDERR_FILENO, "late-load: module loaded path=%s %s\n", ko,
+                load_msg);
+      }
+    }
     if (unshare(CLONE_NEWNS) != 0 ||
         mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
       dprintf(STDERR_FILENO, "late-load: private mount namespace: %s\n",
@@ -481,7 +506,9 @@ static int run_kernelsu_late_load(struct su_request *request, int conn) {
       /* Let the downloaded target-specific ksud select its embedded module
        * from the running kernel.  Ephemeral mode avoids replacing an existing
        * /data/adb/ksud while the app only needs the module for this boot. */
-      execl(LOGCAT_PATH, "logcat", "late-load", "--ephemeral",
+      execl(LOGCAT_PATH, "logcat", "late-load",
+            "--package-name", "me.weishu.kernelsu", (char *)NULL);
+      execl(LOGCAT_PATH, "logcat", "late-load", "--magica",
             "--package-name", "me.weishu.kernelsu", (char *)NULL);
       dprintf(STDERR_FILENO, "late-load: exec: %s\n", strerror(errno));
       _exit(12);
@@ -489,7 +516,12 @@ static int run_kernelsu_late_load(struct su_request *request, int conn) {
 
     int loader_status = wait_status(loader);
     if (loader_status != 0) {
-      _exit(loader_status);
+      /* The module is already resident, so a failing ksud late-load only means
+       * the post-install half did not run. Report it and still verify the
+       * control interface instead of failing the whole step. */
+      dprintf(STDERR_FILENO,
+              "late-load: ksud late-load exited %d (module already loaded)\n",
+              loader_status);
     }
     _exit(verify_kernelsu_control());
   }
@@ -850,6 +882,272 @@ static void serve_one(int conn) {
   free_request(&request);
 }
 
+
+/* ---------------- launcher mode: kallsyms-aware module loader ------------- */
+
+#define KSU_KO_ENV "CVE43499_KSU_KO"
+#define KSU_BIN_ENV "CVE43499_KSU_BIN"
+#define APP_DIR_ENV "CVE43499_APP_DIR"
+#define KSU_DEFAULT_KO "/data/local/tmp/ko3.ko"
+#define KSU_DEFAULT_BIN "/data/local/tmp/ksud-real"
+#define KSU_STAGE_PATH "/data/local/tmp/.ksud-stage"
+
+static char *read_whole_file(const char *path, size_t *out_len) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return NULL;
+  size_t cap = 1 << 20, len = 0;
+  char *buf = malloc(cap);
+  if (!buf) { close(fd); return NULL; }
+  for (;;) {
+    if (len == cap) {
+      cap *= 2;
+      char *nb = realloc(buf, cap);
+      if (!nb) { free(buf); close(fd); return NULL; }
+      buf = nb;
+    }
+    ssize_t n = read(fd, buf + len, cap - len);
+    if (n < 0) { if (errno == EINTR) continue; free(buf); close(fd); return NULL; }
+    if (n == 0) break;
+    len += (size_t)n;
+  }
+  close(fd);
+  *out_len = len;
+  return buf;
+}
+
+static char *kallsyms_blob;
+
+static int ksym_lookup(const char *name, uint64_t *addr) {
+  if (!kallsyms_blob) return -1;
+  char *p = kallsyms_blob;
+  size_t nlen = strlen(name);
+  while (p && *p) {
+    char *line_end = strchr(p, '\n');
+    if (!line_end) line_end = p + strlen(p);
+    /* "<hex> <type> <name>" */
+    char *sp1 = strchr(p, ' ');
+    if (sp1 && sp1 + 3 < line_end) {
+      char *sym = sp1 + 3; /* skip "T " */
+      size_t slen = (size_t)(line_end - sym);
+      if (slen == nlen && memcmp(sym, name, nlen) == 0) {
+        uint64_t a = strtoull(p, NULL, 16);
+        if (a) { *addr = a; return 0; }
+      }
+    }
+    p = (*line_end == '\n') ? line_end + 1 : NULL;
+  }
+  return -1;
+}
+
+static int ksu_load_module(const char *path, char *msg, size_t msglen) {
+  size_t size = 0;
+  unsigned char *buf = (unsigned char *)read_whole_file(path, &size);
+  if (!buf) {
+    snprintf(msg, msglen, "read %s failed: %s", path, strerror(errno));
+    return -1;
+  }
+  Elf64_Ehdr *eh = (Elf64_Ehdr *)buf;
+  if (size < sizeof(*eh) || memcmp(eh->e_ident, ELFMAG, 4) != 0) {
+    snprintf(msg, msglen, "not an ELF module");
+    free(buf);
+    return -1;
+  }
+  Elf64_Shdr *sh = (Elf64_Shdr *)(buf + eh->e_shoff);
+  const char *shnames = (const char *)(buf + sh[eh->e_shstrndx].sh_offset);
+  Elf64_Sym *syms = NULL;
+  size_t symcount = 0;
+  char *strtab = NULL;
+  size_t strsz = 0;
+  for (int i = 0; i < eh->e_shnum; i++) {
+    const char *nm = shnames + sh[i].sh_name;
+    if (strcmp(nm, ".symtab") == 0) {
+      syms = (Elf64_Sym *)(buf + sh[i].sh_offset);
+      symcount = sh[i].sh_size / sizeof(Elf64_Sym);
+    } else if (strcmp(nm, ".strtab") == 0) {
+      strtab = (char *)(buf + sh[i].sh_offset);
+      strsz = sh[i].sh_size;
+    }
+  }
+  if (!syms || !strtab) {
+    snprintf(msg, msglen, "module has no symtab");
+    free(buf);
+    return -1;
+  }
+
+  size_t blob_len = 0;
+  kallsyms_blob = read_whole_file("/proc/kallsyms", &blob_len);
+  if (!kallsyms_blob) {
+    snprintf(msg, msglen, "read kallsyms failed: %s", strerror(errno));
+    free(buf);
+    return -1;
+  }
+
+  int resolved = 0, missing = 0;
+  char first_missing[64] = {0};
+  for (size_t i = 1; i < symcount; i++) {
+    Elf64_Sym *sym = &syms[i];
+    if (sym->st_shndx != SHN_UNDEF || sym->st_name == 0 || sym->st_name >= strsz) continue;
+    const char *name = strtab + sym->st_name;
+    if (!name[0]) continue;
+    uint64_t addr = 0;
+    if (ksym_lookup(name, &addr) == 0) {
+      sym->st_shndx = SHN_ABS;
+      sym->st_value = addr;
+      resolved++;
+    } else {
+      if (!missing) snprintf(first_missing, sizeof(first_missing), "%s", name);
+      missing++;
+    }
+  }
+  free(kallsyms_blob);
+  kallsyms_blob = NULL;
+
+  if (missing) {
+    snprintf(msg, msglen, "unresolved symbols: %d (first %s)", missing, first_missing);
+    free(buf);
+    return -1;
+  }
+
+  int fd = memfd_create("ksu-module", 0);
+  if (fd >= 0) {
+    if (write(fd, buf, size) != (ssize_t)size) { close(fd); fd = -1; }
+  }
+  long ret;
+  if (fd >= 0) {
+    ret = syscall(SYS_finit_module, fd, "", 0);
+    close(fd);
+  } else {
+    ret = syscall(SYS_init_module, buf, size, "");
+  }
+  int saved = errno;
+  free(buf);
+  if (ret != 0) {
+    snprintf(msg, msglen, "init_module failed: %s (resolved=%d)", strerror(saved), resolved);
+    return -1;
+  }
+  snprintf(msg, msglen, "module loaded (resolved=%d)", resolved);
+  return 0;
+}
+
+static void ksu_relax_kptr(void) {
+  int fd = open("/proc/sys/kernel/kptr_restrict", O_WRONLY | O_CLOEXEC);
+  if (fd >= 0) {
+    if (write(fd, "0", 1) < 0) { /* best effort */ }
+    close(fd);
+  }
+}
+
+static int ksu_stage_daemon(const char *bin_path, char *msg, size_t msglen) {
+  int in = open(bin_path, O_RDONLY | O_CLOEXEC);
+  if (in < 0) {
+    snprintf(msg, msglen, "open %s: %s", bin_path, strerror(errno));
+    return -1;
+  }
+  unlink(KSU_STAGE_PATH);
+  int out = open(KSU_STAGE_PATH, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0755);
+  if (out < 0) {
+    snprintf(msg, msglen, "create stage: %s", strerror(errno));
+    close(in);
+    return -1;
+  }
+  char tmp[65536];
+  ssize_t n;
+  while ((n = read(in, tmp, sizeof(tmp))) > 0) {
+    if (write(out, tmp, (size_t)n) != n) break;
+  }
+  close(in);
+  close(out);
+  chmod(KSU_STAGE_PATH, 0755);
+  return 0;
+}
+
+static int ksu_run_ksud(const char *bin_path, char *msg, size_t msglen) {
+  pid_t pid = fork();
+  if (pid < 0) { snprintf(msg, msglen, "fork failed"); return -1; }
+  if (pid == 0) {
+    if (unshare(CLONE_NEWNS) != 0 ||
+        mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
+      _exit(10);
+    }
+    if (mount(bin_path, LOGCAT_PATH, NULL, MS_BIND, NULL) != 0) {
+      _exit(11);
+    }
+    execl(LOGCAT_PATH, "logcat", "late-load",
+          "--package-name", "me.weishu.kernelsu", (char *)NULL);
+    _exit(12);
+  }
+  int status = wait_status(pid);
+  if (status != 0) {
+    snprintf(msg, msglen, "ksud late-load exited %d", status);
+    return -1;
+  }
+  return 0;
+}
+
+static void ksu_write_status(const char *app_dir, const char *text) {
+  char path[PATH_MAX];
+  snprintf(path, sizeof(path), "%s/ksu.status", app_dir);
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+  if (fd >= 0) {
+    write(fd, text, strlen(text));
+    close(fd);
+    chmod(path, 0666);
+  }
+}
+
+static void ksu_install_sequence(void) {
+  const char *app_dir = getenv(APP_DIR_ENV);
+  const char *ko = getenv(KSU_KO_ENV);
+  const char *bin = getenv(KSU_BIN_ENV);
+  if (!ko) ko = KSU_DEFAULT_KO;
+  if (!bin) bin = KSU_DEFAULT_BIN;
+  if (!app_dir) app_dir = "/data/local/tmp";
+
+  char msg[512];
+  char status[1024];
+
+  ksu_relax_kptr();
+  if (ksu_load_module(ko, msg, sizeof(msg)) != 0) {
+    snprintf(status, sizeof(status), "FAILED: %s\n", msg);
+    ksu_write_status(app_dir, status);
+    return;
+  }
+  snprintf(status, sizeof(status), "MODULE_OK: %s\n", msg);
+  ksu_write_status(app_dir, status);
+
+  if (ksu_stage_daemon(bin, msg, sizeof(msg)) != 0) {
+    snprintf(status, sizeof(status), "MODULE_OK: %s\nSTAGE_FAILED: %s\n", msg, msg);
+    ksu_write_status(app_dir, status);
+    return;
+  }
+  if (ksu_run_ksud(bin, msg, sizeof(msg)) != 0) {
+    snprintf(status, sizeof(status), "MODULE_OK\nKSUD_FAILED: %s\n", msg);
+    ksu_write_status(app_dir, status);
+    return;
+  }
+  ksu_write_status(app_dir, "DONE\n");
+}
+
+static void start_ksu_watcher(void) {
+  const char *app_dir = getenv(APP_DIR_ENV);
+  if (!app_dir || app_dir[0] != '/') return;
+
+  pid_t pid = fork();
+  if (pid != 0) return;
+
+  char trigger[PATH_MAX];
+  snprintf(trigger, sizeof(trigger), "%s/ksu.trigger", app_dir);
+  for (int i = 0; i < 3600; i++) {
+    if (access(trigger, F_OK) == 0) {
+      unlink(trigger);
+      ksu_install_sequence();
+      _exit(0);
+    }
+    sleep(1);
+  }
+  _exit(0);
+}
+
 static int daemon_main(void) {
   signal(SIGPIPE, SIG_IGN);
   set_root_env();
@@ -882,6 +1180,8 @@ static int daemon_main(void) {
       close(marker_fd);
     }
   }
+
+  start_ksu_watcher();
 
   for (;;) {
     int conn = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
