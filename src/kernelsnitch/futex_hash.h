@@ -220,6 +220,9 @@ uint32_t futex_hash(size_t addr, size_t mm)
     ASSERT_pr((futex_hashsize != (unsigned long)-1), "need to call futex_init() first\n");
     futex_key_t key;
     key.private.mm = (void *)mm;
+    /* FUTEX_*_PRIVATE: get_futex_key stores (current->mm, addr & PAGE_MASK,
+     * addr & ~PAGE_MASK) with no flag bits in the seed -- verified in the
+     * device kernel's own get_futex_key @ 0xffffffc00819d73c. */
     key.private.address = addr & ~KS_PAGE_MASK;
     key.private.offset = addr & KS_PAGE_MASK;
     return __futex_hash(&key, futex_hashsize);

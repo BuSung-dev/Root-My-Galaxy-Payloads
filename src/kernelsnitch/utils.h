@@ -110,18 +110,28 @@
         __android_log_print(ANDROID_LOG_INFO, "google_poc_app", "[+] " fmt, ##__VA_ARGS__); \
     } while (0)
 #else
+#ifdef APP_LOG_DURABLE
+#define PR_DURABLE() do { fflush(stdout); { int _dfd = fileno(stdout); \
+        if (_dfd >= 0) fsync(_dfd); } } while (0)
+#else
+#define PR_DURABLE() do { } while (0)
+#endif
 #define pr_error(fmt, ...) do { \
         printf(COLOR_RED "[!] " COLOR_DEFAULT fmt, ##__VA_ARGS__); \
+        PR_DURABLE(); \
         exit(-1); \
     } while (0)
 #define pr_warning(fmt, ...) do { \
         printf(COLOR_RED "[-] " COLOR_DEFAULT fmt, ##__VA_ARGS__); \
+        PR_DURABLE(); \
     } while (0)
 #define pr_info(fmt, ...) do { \
         printf(COLOR_YELLOW "[*] " COLOR_DEFAULT fmt, ##__VA_ARGS__); \
+        PR_DURABLE(); \
     } while (0)
 #define pr_success(fmt, ...) do { \
         printf(COLOR_GREEN "[+] " COLOR_DEFAULT fmt, ##__VA_ARGS__); \
+        PR_DURABLE(); \
     } while (0)
 #endif
 #endif

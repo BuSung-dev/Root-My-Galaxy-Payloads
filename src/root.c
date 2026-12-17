@@ -85,14 +85,27 @@ static int root_write32(int fd, uintptr_t target, uint32_t value) {
 
 static int root_write64_exact(int fd, uintptr_t target, uint64_t value) {
   uint64_t readback = 0;
-  return root_write64(fd, target, value) &&
-         root_read64(fd, target, &readback) && readback == value;
+  int wrote = root_write64(fd, target, value);
+  int rd = wrote && root_read64(fd, target, &readback);
+  int ok = wrote && rd && readback == value;
+  if (!ok) {
+    pr_warning("root write64 exact fail target=%016zx want=%016llx wrote=%d rd=%d readback=%016llx errno=%d\n",
+               target, (unsigned long long)value, wrote, rd,
+               (unsigned long long)readback, errno);
+  }
+  return ok;
 }
 
 static int root_write32_exact(int fd, uintptr_t target, uint32_t value) {
   uint32_t readback = 0;
-  return root_write32(fd, target, value) &&
-         root_read32(fd, target, &readback) && readback == value;
+  int wrote = root_write32(fd, target, value);
+  int rd = wrote && root_read32(fd, target, &readback);
+  int ok = wrote && rd && readback == value;
+  if (!ok) {
+    pr_warning("root write32 exact fail target=%016zx want=%08x wrote=%d rd=%d readback=%08x errno=%d\n",
+               target, value, wrote, rd, readback, errno);
+  }
+  return ok;
 }
 
 static int root_restore64(
@@ -373,9 +386,9 @@ static int install_workqueue_umh_root(int fd) {
     goto cleanup;
   }
   uintptr_t fake_entry = fake_work_addr + WORK_ENTRY_OFF;
-  uint64_t work_data = pwq | ((uint64_t)color << 4) | 5;
   struct umh_subprocess_info fake;
   memset(&fake, 0, sizeof(fake));
+  uint64_t work_data = pwq | ((uint64_t)color << 4) | 5;
   memcpy(fake.work + WORK_DATA_OFF, &work_data, sizeof(work_data));
   memcpy(fake.work + WORK_ENTRY_OFF, &worklist, sizeof(worklist));
   memcpy(fake.work + WORK_ENTRY_OFF + sizeof(uint64_t),
@@ -416,44 +429,154 @@ static int install_workqueue_umh_root(int fd) {
     }
   }
 
-  if (!root_read64(fd, worklist, &list_next) ||
-      !root_read64(fd, worklist + sizeof(uint64_t), &list_prev) ||
-      list_next != worklist || list_prev != worklist) {
-    pr_error("root umh worklist changed before queue next=%016llx prev=%016llx\n",
-             (unsigned long long)list_next,
-             (unsigned long long)list_prev);
-    goto cleanup;
-  }
-
-  inflight_changed = 1;
-  int inflight_write = root_write32_exact(
-      fd, inflight_addr, nr_inflight + 1);
-  active_changed = 1;
-  int active_write = inflight_write && root_write32_exact(
-      fd, pwq + PWQ_NR_ACTIVE_OFF, nr_active + 1);
-  refcnt_changed = 1;
-  int refcnt_write = active_write && root_write32_exact(
-      fd, pwq + PWQ_REFCNT_OFF, refcnt + 1);
-  list_prev_changed = 1;
-  int list_prev_write = refcnt_write && root_write64_exact(
-      fd, worklist + sizeof(uint64_t), fake_entry);
-  if (!list_prev_write ||
-      !root_read64(fd, worklist, &list_next) || list_next != worklist) {
-    pr_error("root umh prepublish write failed counters=%d/%d/%d prev=%d next=%016llx\n",
-             inflight_write, active_write, refcnt_write, list_prev_write,
-             (unsigned long long)list_next);
-    goto cleanup;
-  }
-
-  int list_next_write = root_write64(fd, worklist, fake_entry);
+  /* The target pool (system_unbound_wq->dfl_pwq->pool) is shared with the
+   * rest of the kernel: unrelated work can land on its worklist at any time,
+   * and workers can change pwq counters concurrently.  Re-wait for a quiet
+   * window right before the four prepublish writes and roll back / retry if
+   * the window closes or a readback disagrees. */
+  int publish_done = 0;
+  int inflight_write = 0;
+  int active_write = 0;
+  int refcnt_write = 0;
+  int list_prev_write = 0;
+  int list_next_write = 0;
   uint64_t published_next = 0;
-  if (list_next_write ||
-      (root_read64(fd, worklist, &published_next) &&
-       published_next == fake_entry)) {
-    published = 1;
-  } else {
-    pr_error("root umh publish failed ret=%d next=%016llx\n",
-             list_next_write, (unsigned long long)published_next);
+  for (int publish_try = 0; publish_try < 20 && !publish_done;
+       publish_try++) {
+    if (publish_try) {
+      usleep(2000);
+    }
+    int idle = 0;
+    for (int i = 0; i < 200; i++) {
+      if (!root_read64(fd, worklist, &list_next) ||
+          !root_read64(fd, worklist + sizeof(uint64_t), &list_prev) ||
+          !root_read32(fd, pool + POOL_NR_IDLE_OFF, &nr_idle)) {
+        pr_error("root umh pool state read failed\n");
+        goto cleanup;
+      }
+      if (list_next == worklist && list_prev == worklist && nr_idle > 0) {
+        idle = 1;
+        break;
+      }
+      if (publish_try > 0 && i >= 30) {
+        break;
+      }
+      usleep(1000);
+    }
+    if (!idle) {
+      continue;
+    }
+    if (!root_read32(fd, pwq + PWQ_WORK_COLOR_OFF, &color) ||
+        !root_read32(fd, pwq + PWQ_REFCNT_OFF, &refcnt) ||
+        !root_read32(fd, pwq + PWQ_NR_ACTIVE_OFF, &nr_active) ||
+        !root_read32(fd, pwq + PWQ_MAX_ACTIVE_OFF, &max_active)) {
+      pr_error("root umh pwq state read failed\n");
+      goto cleanup;
+    }
+    if (color >= 16 || refcnt == 0 || nr_active >= max_active) {
+      continue;
+    }
+    inflight_addr = pwq + PWQ_NR_IN_FLIGHT_OFF + color * sizeof(uint32_t);
+    if (!root_read32(fd, inflight_addr, &nr_inflight)) {
+      continue;
+    }
+    if (nr_inflight == UINT32_MAX || nr_active == UINT32_MAX ||
+        refcnt == UINT32_MAX) {
+      continue;
+    }
+    uint64_t want_work_data = pwq | ((uint64_t)color << 4) | 5;
+    if (want_work_data != work_data) {
+      work_data = want_work_data;
+      memcpy(fake.work + WORK_DATA_OFF, &work_data, sizeof(work_data));
+      if (!root_write_data(fd, fake_work_addr, &fake, sizeof(fake)) ||
+          !root_read_data(fd, fake_work_addr, scratch_readback,
+                          sizeof(fake)) ||
+          memcmp(scratch_readback, &fake, sizeof(fake)) != 0) {
+        pr_error("root umh scratch refresh failed color=%u\n", color);
+        goto cleanup;
+      }
+      continue;
+    }
+    if (!root_read64(fd, worklist, &list_next) ||
+        !root_read64(fd, worklist + sizeof(uint64_t), &list_prev) ||
+        list_next != worklist || list_prev != worklist) {
+      continue;
+    }
+
+    inflight_changed = 1;
+    inflight_write = root_write32_exact(fd, inflight_addr, nr_inflight + 1);
+    if (inflight_write) {
+      active_changed = 1;
+      active_write = root_write32_exact(fd, pwq + PWQ_NR_ACTIVE_OFF,
+                                        nr_active + 1);
+    }
+    if (active_write) {
+      refcnt_changed = 1;
+      refcnt_write = root_write32_exact(fd, pwq + PWQ_REFCNT_OFF,
+                                        refcnt + 1);
+    }
+    if (refcnt_write) {
+      list_prev_changed = 1;
+      list_prev_write = root_write64_exact(
+          fd, worklist + sizeof(uint64_t), fake_entry);
+    }
+    if (!list_prev_write ||
+        !root_read64(fd, worklist, &list_next) || list_next != worklist) {
+      pr_warning("root umh prepublish retry=%d counters=%d/%d/%d/%d prev=%d next=%016llx\n",
+                 publish_try, inflight_changed, active_changed,
+                 refcnt_changed, refcnt_write, list_prev_write,
+                 (unsigned long long)list_next);
+      int rollback_ok = 1;
+      if (list_prev_changed) {
+        rollback_ok &= root_restore64(fd, worklist + sizeof(uint64_t),
+                                      fake_entry, list_prev);
+      }
+      if (refcnt_changed) {
+        rollback_ok &= root_restore32(fd, pwq + PWQ_REFCNT_OFF,
+                                      refcnt + 1, refcnt);
+      }
+      if (active_changed) {
+        rollback_ok &= root_restore32(fd, pwq + PWQ_NR_ACTIVE_OFF,
+                                      nr_active + 1, nr_active);
+      }
+      if (inflight_changed) {
+        rollback_ok &= root_restore32(fd, inflight_addr,
+                                      nr_inflight + 1, nr_inflight);
+      }
+      if (!rollback_ok) {
+        pr_error("root umh prepublish rollback failed\n");
+      }
+      inflight_changed = active_changed = refcnt_changed = 0;
+      list_prev_changed = 0;
+      inflight_write = active_write = refcnt_write = list_prev_write = 0;
+      continue;
+    }
+
+    list_next_write = root_write64(fd, worklist, fake_entry);
+    published_next = 0;
+    if (list_next_write ||
+        (root_read64(fd, worklist, &published_next) &&
+         published_next == fake_entry)) {
+      published = 1;
+      publish_done = 1;
+      break;
+    }
+    pr_warning("root umh publish retry=%d ret=%d next=%016llx\n",
+               publish_try, list_next_write,
+               (unsigned long long)published_next);
+    root_restore64(fd, worklist, fake_entry, worklist);
+    root_restore64(fd, worklist + sizeof(uint64_t), fake_entry, list_prev);
+    root_restore32(fd, pwq + PWQ_REFCNT_OFF, refcnt + 1, refcnt);
+    root_restore32(fd, pwq + PWQ_NR_ACTIVE_OFF, nr_active + 1, nr_active);
+    root_restore32(fd, inflight_addr, nr_inflight + 1, nr_inflight);
+    inflight_changed = active_changed = refcnt_changed = 0;
+    list_prev_changed = 0;
+    inflight_write = active_write = refcnt_write = list_prev_write = 0;
+    list_next_write = 0;
+    continue;
+  }
+  if (!publish_done) {
+    pr_error("root umh prepublish exhausted tries\n");
     goto cleanup;
   }
   pr_info("root umh queued wq=%016zx pwq=%016zx pool=%016zx "
@@ -462,7 +585,7 @@ static int install_workqueue_umh_root(int fd) {
           wq, pwq, pool, fake_work_addr, fake_entry, color,
           nr_inflight, nr_active, refcnt, data_write, work_write,
           inflight_write, active_write, refcnt_write,
-          list_prev_write, list_next_write);
+          list_prev_write, list_next_write, publish_done);
 
   int wake_ok = 0;
   for (int i = 0; i < 8 && !complete_done; i++) {
@@ -490,7 +613,10 @@ static int install_workqueue_umh_root(int fd) {
   }
   int32_t umh_retval = (int32_t)retval_value;
   if (complete_done) {
-    for (int i = 0; i < 200; i++) {
+    /* High Android load after boot can delay UMH exec/userspace bind well
+     * past 2s.  Wait up to 60s so we never restore scratch while the
+     * usermodehelper is still starting. */
+    for (int i = 0; i < 6000; i++) {
       if (root_socket_ready()) {
         socket_ok = 1;
         break;

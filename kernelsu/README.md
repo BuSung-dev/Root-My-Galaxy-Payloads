@@ -37,6 +37,8 @@ between KMIs.
 | `ksud-dm1q-S911U1UES6DYI3-kdp` | Same exact DYI3 build | `android13-5.15.153` | Device-tested late-load binary embedding the exact DYI3 no-patch-text module |
 | `android12-5.10_kernelsu-A536EXXSNGZG3-kdp.ko` | `SM-A536E`, `A536EXXSNGZG3` | `android12-5.10` | Device-tested exact A53 module with Samsung KDP/RKP/DEFEX support and live text/table patching disabled |
 | `ksud-A536EXXSNGZG3-kdp` | Same exact A53 build | `android12-5.10` | Device-tested late-load binary embedding the exact A53 module |
+| `android14-6.1_kernelsu-q6q-F956USQU2CYI7-kdp.ko` | `SM-F956U`, `F956USQU2CYI7` | `android14-6.1` | Exact Z Fold6 no-patch-text module with target `vermagic`, 202 undefined imports resolved, retained `.symtab`/`.strtab` for `CONFIG_TRIM_UNUSED_KSYMS` manual relocation |
+| `ksud-q6q-F956USQU2CYI7-kdp` | Same exact Z Fold6 build | `android14-6.1` | Device-tested late-load binary pair; loaded via the patched helper in the app-domain Shizuku flow, KernelSU Manager reports version `32525-2`, `su` works in `u:r:ksu:s0` |
 
 The standalone `.ko` files are retained for auditing. Root My Galaxy downloads
 the corresponding `ksud-*` file because `ksud late-load` loads its embedded
@@ -73,7 +75,9 @@ passes the recovered-target symbol audit, and was loaded on hardware with
 KernelSU Manager reporting `Working <LKM> [Jailbreak mode]` and version
 `32525-2`. The A536E GZG3 5.10 pair was also loaded from the normal Root My
 Galaxy app flow; KernelSU Manager reported `Working <LKM> [Jailbreak mode]`
-and version `32525-2`. The older A15 5.10 pair remains device-untested. The exact F9360ZCSAIZF1 no-LTO module above is device-tested (full-chain root and KernelSU Manager recognition on hardware, 2026-08-12 and 2026-09-01).
+and version `32525-2`. The q6q F956U CYI7 pair is tied to the Z Fold6 6.1.128 release and
+device-tested through the app-domain Shizuku flow (KernelSU version `32525`,
+`su -c id` -> `uid=0`, `context=u:r:ksu:s0`, module live in `/proc/modules`). The older A15 5.10 pair remains device-untested. The exact F9360ZCSAIZF1 no-LTO module above is device-tested (full-chain root and KernelSU Manager recognition on hardware, 2026-08-12 and 2026-09-01).
 
 ## Why the stock module crashes on Samsung
 
