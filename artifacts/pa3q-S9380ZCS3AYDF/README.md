@@ -10,6 +10,6 @@ executed on a device and is intentionally not in `support/targets-v3.json`.
 
 | File | Size | SHA-256 |
 | --- | ---: | --- |
-| `cve-2026-43499-app.so` | 130,432 | `b6e2fbc89557d0c36e39041ac9cbf7cf26fd903c1ee438073608dba5285cedb2` |
+| `cve-2026-43499-app.so` | 130,256 | `18971ee6b0346103ba757b0569bfd92378df5b70bcf70a7a34f1dfff9f75b04a` |
 
 Derivation and validation notes: `docs/SM-S9380-S9380ZCS3AYDF.md`.

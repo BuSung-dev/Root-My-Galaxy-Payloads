@@ -184,7 +184,7 @@ for the Windows host):
 
 ```text
 build/pa3q-S9380ZCS3AYDF/cve-2026-43499            106,048 bytes
-build/pa3q-S9380ZCS3AYDF/cve-2026-43499-app.so     130,432 bytes
+build/pa3q-S9380ZCS3AYDF/cve-2026-43499-app.so     130,256 bytes
 build/pa3q-S9380ZCS3AYDF/cve-2026-43499-root        27,056 bytes
 build/pa3q-S9380ZCS3AYDF/cve-2026-43499-app.release.so 95,312 bytes (<= 104,128 limit)
 ```
@@ -192,8 +192,8 @@ build/pa3q-S9380ZCS3AYDF/cve-2026-43499-app.release.so 95,312 bytes (<= 104,128 
 No warnings or errors. The app artifact was built with
 `-DAPP_PAYLOAD=1 -O2 -fPIC` exactly like the `Makefile` `APP_PRELOAD` rule
 and copied to `artifacts/pa3q-S9380ZCS3AYDF/cve-2026-43499-app.so`
-(130,432 bytes, SHA-256
-`b6e2fbc89557d0c36e39041ac9cbf7cf26fd903c1ee438073608dba5285cedb2`).
+(130,256 bytes, SHA-256
+`18971ee6b0346103ba757b0569bfd92378df5b70bcf70a7a34f1dfff9f75b04a`).
 
 ## Feed entry (add after hardware validation)
 
@@ -221,6 +221,24 @@ owner confirms the run, append this entry and rebuild/publish the artifact:
       }
     }
 ```
+
+## Virtual-base oracle follow-up (2026-12-25 device attempt)
+
+The first on-device run of this profile reached `misc_open` and died with
+`CFI failure at misc_open+0x11c (target: 0xffffffc080ccec3c; expected type: 0x8f07ca55)`.
+The register readback showed the runtime image base was `0xffffffe6e0e00000`
+(virtual slide `0x2660e00000`, 2 MB aligned), while the fake fops `open`
+pointer held the link-time address (slide 0): the physical P0 fingerprint
+oracle matched slide `0x000000` and `slide_commit_stext(KIMAGE_TEXT_BASE + 0,
+"physical")` was used instead of the virtual-base oracle.
+
+`src/slide_app.c` now calls `slide_leak_virtual_base(offset)` (after
+`reset_pipe_attempt()`) when `APP_PHYS_VIRTUAL_BASE_ORACLE` is enabled,
+instead of `slide_commit_stext(KIMAGE_TEXT_BASE + offset, "physical")`, so the
+first attempt resolves the real 2-MB-aligned virtual base in the same
+process. The app artifact was rebuilt with this change
+(130,256 bytes, SHA-256
+`18971ee6b0346103ba757b0569bfd92378df5b70bcf70a7a34f1dfff9f75b04a`).
 
 ## Open items
 
