@@ -1,10 +1,12 @@
 # SM-S9380 / S9380ZCS3AYDF porting record
 
-Static port of the Galaxy S25 Ultra China (CHC) firmware to the
-Root-My-Galaxy-Payloads target-profile format. This profile has **not** been
-executed on hardware; every number below is derived from the exact raw
-kernel Image supplied in issue #278, and the timing/gate parameters are
-carried over from the pa3q-S938BXXS5AYG2 6.6.30 reference profile.
+Port of the Galaxy S25 Ultra China (CHC) firmware to the
+Root-My-Galaxy-Payloads target-profile format. **Device-tested
+2026-12-25**: temporary root and KernelSU late-load verified on a real
+SM-S9380 (see Hardware validation below). Every number below is derived
+from the exact raw kernel Image supplied in issue #278, and the
+timing/gate parameters started from the pa3q-S938BXXS5AYG2 6.6.30
+reference profile, then were tuned from on-device logs.
 
 ## Evidence
 
@@ -240,14 +242,27 @@ process. The app artifact was rebuilt with this change
 (130,256 bytes, SHA-256
 `18971ee6b0346103ba757b0569bfd92378df5b70bcf70a7a34f1dfff9f75b04a`).
 
+## Hardware validation (2026-12-25)
+
+Verified on a real SM-S9380 (CHC, `S9380ZCS3AYDF`, kernel 6.6.30):
+
+- The exploit completes and temporary (bootstrap) root is obtained
+  (`uid 2000 -> 0`).
+- KernelSU late-load works end to end: the module loads, KernelSU
+  Manager shows the loaded version, and `su` is granted. The QBANIN
+  6.6.127-vermagic `ksud-s25u-kdp` pair therefore works on this 6.6.30
+  kernel via the manual relocation loader.
+- Testing was done from the shell context (Shizuku, uid 2000).
+  Unprivileged app-domain runs miss the pselect race windows more
+  often on this device, so several attempts may be needed.
+
 ## Open items
 
-- No hardware run yet: panic/reboot observation, first root, KernelSU
-  late-load and reboot reproducibility all remain with the device owner.
+- Reboot reproducibility / success-rate tuning in the app domain.
 - `vendor_boot.img` / bootloader archive not provided; `P0_KERNEL_PHYS_LOAD`
   is assumed from the pa3q family.
 - The KernelSU late-load pair (`ksud-s25u-kdp` / `s25u-kdp.ko`) in the feed
   is still the QBANIN 6.6.127-4k one, whose vermagic does not match 6.6.30;
-  it relies on the kallsyms-aware manual relocation loader and has not been
-  validated on 6.6.30 hardware. A 6.6.30-matched `android15-6.6` module has
-  not been built for this port.
+  it relies on the kallsyms-aware manual relocation loader and was
+  validated on 6.6.30 hardware on 2026-12-25 (see above). A
+  6.6.30-matched `android15-6.6` module has not been built for this port.

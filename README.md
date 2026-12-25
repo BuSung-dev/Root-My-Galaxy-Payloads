@@ -16,7 +16,7 @@ It intentionally does not contain Android application source code.
 | Payload | Compatible models | Kernel version | Status |
 | --- | --- | --- | --- |
 | `galaxy-s25-series-2026-06-07` | Galaxy S25, S25+, S25 Edge, and S25 Ultra regional models | `6.6.98` | Device-tested |
-| `pa3q-S9380ZCS3AYDF` | Galaxy S25 Ultra China `SM-S9380` | `6.6.30` | Static profile only: not yet device-tested |
+| `pa3q-S9380ZCS3AYDF` | Galaxy S25 Ultra China `SM-S9380` | `6.6.30` | Device-tested: temporary root + KernelSU late-load verified |
 | `e3q-S928USQS6DZF2` | Galaxy S24 Ultra `SM-S928U1` | `6.1.145` | Device-tested |
 | `e3q-S9280ZCS6DZF2` | Galaxy S24 Ultra China `SM-S9280` | `6.1.145` | Device-tested |
 | `e2s-S926BXXUEDZDR` | Galaxy S24+ `SM-S926B` | `6.1.157` | Device-tested |
@@ -101,8 +101,8 @@ The SM-A536E GZG3 device validation is in
 [`docs/SM-A536E-A536EXXSNGZG3.md`](docs/SM-A536E-A536EXXSNGZG3.md).
 The SM-S9280 China (CHC) DZF2 port and validation record is in
 [`docs/SM-S9280-S9280ZCS6DZF2.md`](docs/SM-S9280-S9280ZCS6DZF2.md).
-The SM-S9380 China (CHC) AYDF static port (kernel `6.6.30`, not yet
-device-tested) is in
+The SM-S9380 China (CHC) AYDF port (kernel `6.6.30`, device-tested:
+temporary root + KernelSU late-load verified) is in
 [`docs/SM-S9380-S9380ZCS3AYDF.md`](docs/SM-S9380-S9380ZCS3AYDF.md).
 
 Use only on devices you own or are explicitly authorized to test.
