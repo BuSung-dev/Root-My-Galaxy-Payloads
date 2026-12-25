@@ -166,7 +166,9 @@ table, 8 of 256 words differ (`0x000000`/word 3, `0x090000`/word 7,
 ## Values carried over from the pa3q-S938BXXS5AYG2 reference
 
 These are not derivable from the `boot.img` alone and were copied from the
-sibling pa3q 6.6.30 profile; they must be confirmed on hardware:
+sibling pa3q 6.6.30 profile; they were confirmed on hardware during the
+2026-12-25 validation run, and the race/gate delays were then tuned from
+on-device logs:
 
 - `P0_KERNEL_PHYS_LOAD = 0xa8000000` (all pa3q 6.6.30/6.6.98 profiles use
   this value; the bootloader archive was not available for this port).
@@ -176,7 +178,7 @@ sibling pa3q 6.6.30 profile; they must be confirmed on hardware:
   `APP_PAYLOAD_ATTEMPT_DELAYS_USEC`, `SLIDE_KSNITCH_*`, `SLIDE_BANK_*`,
   `P0_ORACLE_*`).
 - `SLIDE_P0_OFFSET_CANDIDATES` order (ascending 0x000000..0x1f0000, same as
-  the reference candidate list; not hardware-calibrated for this build).
+  the reference candidate list).
 
 ## Build verification
 
@@ -192,16 +194,18 @@ build/pa3q-S9380ZCS3AYDF/cve-2026-43499-app.release.so 95,312 bytes (<= 104,128 
 ```
 
 No warnings or errors. The app artifact was built with
-`-DAPP_PAYLOAD=1 -O2 -fPIC` exactly like the `Makefile` `APP_PRELOAD` rule
-and copied to `artifacts/pa3q-S9380ZCS3AYDF/cve-2026-43499-app.so`
-(130,256 bytes, SHA-256
-`18971ee6b0346103ba757b0569bfd92378df5b70bcf70a7a34f1dfff9f75b04a`).
+`-DAPP_PAYLOAD=1 -O2 -fPIC` exactly like the `Makefile` `APP_PRELOAD` rule.
+The initially ported artifact was 130,256 bytes (SHA-256
+`18971ee6b0346103ba757b0569bfd92378df5b70bcf70a7a34f1dfff9f75b04a`); it
+was rebuilt with the on-device tuned delays and 5-attempt slot retries to
+the shipped `artifacts/pa3q-S9380ZCS3AYDF/cve-2026-43499-app.so`
+(130,576 bytes, SHA-256
+`b06d2dcede8957fd68251a74a239c3d5e8c87d5ff60fb710e1a59384f19276a9`).
 
-## Feed entry (add after hardware validation)
+## Feed entry (proposed)
 
-The profile is intentionally **not** in `support/targets-v3.json` yet, to
-follow the S916B FZG1 precedent for device-untested targets. Once the device
-owner confirms the run, append this entry and rebuild/publish the artifact:
+The profile is **not** in `support/targets-v3.json` yet. Append this entry
+after review:
 
 ```json
     {
@@ -215,7 +219,7 @@ owner confirms the run, append this entry and rebuild/publish the artifact:
       ],
       "exploit": {
         "url": "https://raw.githubusercontent.com/BuSung-dev/Root-My-Galaxy-Payloads/main/artifacts/pa3q-S9380ZCS3AYDF/cve-2026-43499-app.so",
-        "size": 130432
+        "size": 130576
       },
       "kernelsu": {
         "url": "https://raw.githubusercontent.com/BuSung-dev/Root-My-Galaxy-Payloads/main/kernelsu/ksud-s25u-kdp",
@@ -264,5 +268,7 @@ Verified on a real SM-S9380 (CHC, `S9380ZCS3AYDF`, kernel 6.6.30):
 - The KernelSU late-load pair (`ksud-s25u-kdp` / `s25u-kdp.ko`) in the feed
   is still the QBANIN 6.6.127-4k one, whose vermagic does not match 6.6.30;
   it relies on the kallsyms-aware manual relocation loader and was
-  validated on 6.6.30 hardware on 2026-12-25 (see above). A
-  6.6.30-matched `android15-6.6` module has not been built for this port.
+  validated on 6.6.30 hardware on 2026-12-25 (see above). The later
+  v3.3.2 (32767) validation used a locally built Samsung-patched KernelSU
+  module and `ksud` (6,196,216 bytes) matched to this exact 6.6.30 vermagic;
+  that build is not part of this repository/feed yet.
