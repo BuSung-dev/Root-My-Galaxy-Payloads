@@ -398,6 +398,7 @@ int slide_sigreturn_preflight(void);
 void app_publish_p0_offset(uintptr_t offset);
 void app_publish_slide_ready(void);
 void app_publish_p0_dirty(void);
+void app_publish_p0_clean(void);
 void app_publish_writer_started(void);
 int select_slide_payload_slot(uintptr_t offset);
 int select_slide_payload_index(size_t index);
