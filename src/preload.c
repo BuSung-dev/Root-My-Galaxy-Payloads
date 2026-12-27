@@ -55,6 +55,12 @@ void app_publish_p0_dirty(void) {
   atomic_store(&app_p0_state->dirty, 1);
 }
 
+void app_publish_p0_clean(void) {
+  if (app_p0_state) {
+    atomic_store(&app_p0_state->dirty, 0);
+  }
+}
+
 void app_publish_writer_started(void) {
   if (app_p0_state) {
     atomic_store(&app_p0_state->writer_started, 1);

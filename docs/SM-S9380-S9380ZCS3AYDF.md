@@ -201,6 +201,13 @@ was rebuilt with the on-device tuned delays and 5-attempt slot retries to
 the shipped `artifacts/pa3q-S9380ZCS3AYDF/cve-2026-43499-app.so`
 (130,576 bytes, SHA-256
 `b06d2dcede8957fd68251a74a239c3d5e8c87d5ff60fb710e1a59384f19276a9`).
+The 2026-12-27 v8 rebuild (130,952 bytes, SHA-256
+`9fe73915bc79521a8bfa1e379bc715279b7437b47147fc4c0f009c44e274741f`)
+sweeps the attempt-level delay (15/20/25/30/35 ms) across attempts instead
+of in-process slot retries (which never produced a window hit in any stored
+log), makes clean window=0 misses retryable (dirty cleared after a verified
+oracle restore, writer_started only set after the fops trigger actually
+wrote) and allows 3 fops-stage attempts.
 
 ## Feed entry (proposed)
 
@@ -219,7 +226,7 @@ after review:
       ],
       "exploit": {
         "url": "https://raw.githubusercontent.com/BuSung-dev/Root-My-Galaxy-Payloads/main/artifacts/pa3q-S9380ZCS3AYDF/cve-2026-43499-app.so",
-        "size": 130576
+        "size": 130952
       },
       "kernelsu": {
         "url": "https://raw.githubusercontent.com/BuSung-dev/Root-My-Galaxy-Payloads/main/kernelsu/ksud-s25u-kdp",

