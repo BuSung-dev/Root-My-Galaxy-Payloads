@@ -267,6 +267,38 @@ Verified on a real SM-S9380 (CHC, `S9380ZCS3AYDF`, kernel 6.6.30):
   Unprivileged app-domain runs miss the pselect race windows more
   often on this device, so several attempts may be needed.
 
+## Field statistics (2026-12-25 .. 2026-12-27)
+
+Aggregated from the install-history logs of 84 recorded runs on the same
+SM-S9380 (70 Failed, 13 Succeeded, 1 interrupted by a reboot):
+
+- 535 preload attempts in total; only 72 of them (13.5%) opened at least
+  one pselect window at all. 70 of 84 runs failed.
+- Funnel over the 535 attempts: 65 completed all four physical slots, 30
+  resolved the virtual kernel base, 30 reached the fops trigger and 14
+  completed the exploit (one of those 14 then failed while staging
+  `ksud` from the app domain on 2026-12-25).
+- The first attempt of a run is far more likely to hit than every later
+  attempt of the same run. In the v8 runs (attempt-level delay sweep
+  15/20/25/30/35 ms): first attempt 5/11 (45%), later attempts 4/168
+  (2.4%). Earlier runs whose first attempt used 25 ms: 34/62 (55%).
+  Later attempts by delay (all eras): 20 ms 13/115 (11.3%), 25 ms
+  14/224 (6.3%), 30 ms 2/48 (4.2%), 35 ms 1/29 (3.4%), 15 ms 0/28.
+  In-process slot retries (v5-v7, `write attempt=2/5..5/5`) never
+  produced a window hit in any stored log.
+- 10 of the 13 successful runs succeeded on attempt 1; the rest needed
+  attempts 2, 6, 9 and 12. Two v8-era successes: attempt 1 at 15 ms and
+  attempt 12 at 20 ms.
+- An attempt that wins the physical slots still has to win the
+  virtual-base gate and the fops trigger; both were observed to miss at
+  the same delay right after a physical hit (e.g. 09:31:01: three
+  physical hits, one virtual/fops reach, `cfi step=8` after
+  `triggered=1`, which then tripped `stack writer ran; refusing retry
+  on this boot`).
+- `install-history` logs occasionally contain the whole attempt list
+  twice (the error text wraps the same log again), so attempt counts
+  must be de-duplicated when parsing.
+
 ## Open items
 
 - Reboot reproducibility / success-rate tuning in the app domain.
