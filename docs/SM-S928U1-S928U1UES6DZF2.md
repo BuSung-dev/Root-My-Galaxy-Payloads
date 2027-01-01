@@ -372,11 +372,34 @@ The resulting binary names the embedded KMI asset. Published artifacts are:
 
 | File | Size (bytes) | SHA-256 |
 | --- | ---: | --- |
-| `kernelsu/android14-6.1_kernelsu-e3q-S928USQS6DZF2-kdp.ko` | 400,152 | `ed7afea6cd221d5698739d3a1633264c084ffb77f2df730e5808941e0a555de5` |
-| `kernelsu/ksud-e3q-S928USQS6DZF2-kdp` | 4,998,352 | `10c1bf87f8e475e6ab8c5d1c5a085aa1544ee091f4451ad65141ea75261ab610` |
+| `kernelsu/android14-6.1_kernelsu-e3q-S928USQS6DZF2-kdp.ko` | 401,000 | `6942ea542e7bfcd4e99dc8354c98387bbd446efa24f151119f8ff794c5609208` |
+| `kernelsu/ksud-e3q-S928USQS6DZF2-kdp` | 4,998,352 | `e51e376487767b7a9994648a974fa2100ca53b69817619ccdfd0a58b213f8385` |
 
 SM-S921B is Exynos 2400 and its 6.1 module is not used or shared with this
 Snapdragon E3Q build.
+
+### Repair note (2026-12-11): rodata write guard
+
+The previously published E3Q module still contained the generic
+`ksu_patch_text()` write path. On this exact build, the syscall table,
+`write_op`, `sel_handle_status_ops`, and `security_hook_heads` all live in
+`__start_rodata..__end_rodata`. A store to those pages through the fixmap
+alias never completes, so the first syscall-table patch wedged a CPU inside
+`stop_machine()` and the secure watchdog reset the phone. Kernel text and
+writable data are not affected; the kernel's own kprobe/text patching works.
+
+The module now checks the target with `is_kernel_rodata()` before patching and
+returns `-EOPNOTSUPP` for protected rodata. The syscall-hook manager, SELinux
+hide, and LSM hook code already handle a failed patch by disabling only the
+affected feature, and the Samsung KDP/RKP/DEFEX fallbacks (manager FD through
+the `setresuid` kretprobe, sucompat through syscall kprobes) provide the
+working root path. The driver version is reported as `32525` to match the
+KernelSU v3.2.5 source the module is built from.
+
+Re-verified on hardware: `ksud late-load` loads the module without a reset,
+KernelSU Manager reports `Working <LKM> [Jailbreak mode]`, version `32525-2`,
+and `su -c id` returns `uid=0(root) ... context=u:r:ksu:s0` with SELinux
+Enforcing.
 
 ## Completion boundary
 
@@ -385,7 +408,7 @@ task-bank selection, the pselect write window, physical read and write access,
 bootstrap-root startup, and KernelSU activation. The profile is limited to the
 exact SM-S928U1 DZF2 firmware listed above.
 
-## Device validation (2026-08-11)
+## Device validation (2026-08-11, re-verified 2026-12-11)
 
 The complete public-source path was validated on an SM-S928U1 running exact
 firmware `S928U1UES6DZF2` and kernel
@@ -414,7 +437,7 @@ firmware `S928U1UES6DZF2` and kernel
 | File | Size (bytes) | SHA-256 |
 | --- | ---: | --- |
 | `artifacts/e3q-S928USQS6DZF2/cve-2026-43499-app.so` | 104,128 | `b2931d8980f969b5a0cb05bd67f6804f445ad4a4c867a7b4c4081c2ffac5b36a` |
-| `kernelsu/android14-6.1_kernelsu-e3q-S928USQS6DZF2-kdp.ko` | 400,152 | `ed7afea6cd221d5698739d3a1633264c084ffb77f2df730e5808941e0a555de5` |
-| `kernelsu/ksud-e3q-S928USQS6DZF2-kdp` | 4,998,352 | `10c1bf87f8e475e6ab8c5d1c5a085aa1544ee091f4451ad65141ea75261ab610` |
+| `kernelsu/android14-6.1_kernelsu-e3q-S928USQS6DZF2-kdp.ko` | 401,000 | `6942ea542e7bfcd4e99dc8354c98387bbd446efa24f151119f8ff794c5609208` |
+| `kernelsu/ksud-e3q-S928USQS6DZF2-kdp` | 4,998,352 | `e51e376487767b7a9994648a974fa2100ca53b69817619ccdfd0a58b213f8385` |
 
 Support remains limited to the exact SM-S928U1 DZF2 profile.

@@ -1,5 +1,5 @@
 diff --git a/kernel/Kbuild b/kernel/Kbuild
-index fd31bb51..5afb4d21 100644
+index fd31bb5..5afb4d2 100644
 --- a/kernel/Kbuild
 +++ b/kernel/Kbuild
 @@ -1,5 +1,8 @@
@@ -56,7 +56,7 @@ index fd31bb51..5afb4d21 100644
  KSU_NEW_DCACHE_FLUSH := $(shell grep -q __flush_dcache_area $(srctree)/arch/arm64/include/asm/cacheflush.h ; echo $$?)
 diff --git a/kernel/compat/samsung_defex.c b/kernel/compat/samsung_defex.c
 new file mode 100644
-index 00000000..bd384dc8
+index 0000000..bd384dc
 --- /dev/null
 +++ b/kernel/compat/samsung_defex.c
 @@ -0,0 +1,98 @@
@@ -160,7 +160,7 @@ index 00000000..bd384dc8
 +}
 diff --git a/kernel/compat/samsung_defex.h b/kernel/compat/samsung_defex.h
 new file mode 100644
-index 00000000..f635af65
+index 0000000..f635af6
 --- /dev/null
 +++ b/kernel/compat/samsung_defex.h
 @@ -0,0 +1,8 @@
@@ -174,7 +174,7 @@ index 00000000..f635af65
 +#endif
 diff --git a/kernel/compat/samsung_kdp.c b/kernel/compat/samsung_kdp.c
 new file mode 100644
-index 00000000..b882f099
+index 0000000..b882f09
 --- /dev/null
 +++ b/kernel/compat/samsung_kdp.c
 @@ -0,0 +1,204 @@
@@ -383,7 +383,7 @@ index 00000000..b882f099
 +#endif
 +}
 diff --git a/kernel/core/init.c b/kernel/core/init.c
-index e6e1b684..f16235e2 100644
+index e6e1b68..f16235e 100644
 --- a/kernel/core/init.c
 +++ b/kernel/core/init.c
 @@ -8,6 +8,7 @@
@@ -454,7 +454,7 @@ index e6e1b684..f16235e2 100644
  
  #if NEED_OWN_STACKPROTECTOR
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
-index 33df9d15..239fcf2a 100644
+index 33df9d1..239fcf2 100644
 --- a/kernel/feature/sucompat.c
 +++ b/kernel/feature/sucompat.c
 @@ -250,7 +250,7 @@ void __init ksu_sucompat_init()
@@ -466,8 +466,46 @@ index 33df9d15..239fcf2a 100644
  {
      ksu_unregister_feature_handler(KSU_FEATURE_SU_COMPAT);
  }
+diff --git a/kernel/hook/arm64/patch_memory.c b/kernel/hook/arm64/patch_memory.c
+index 24ee0ea..55a3756 100644
+--- a/kernel/hook/arm64/patch_memory.c
++++ b/kernel/hook/arm64/patch_memory.c
+@@ -13,6 +13,7 @@
+ #include "linux/stop_machine.h"
+ #include "asm/cacheflush.h"
+ #include "asm-generic/fixmap.h"
++#include "asm-generic/sections.h"
+ 
+ // https://github.com/fuqiuluo/ovo/blob/f7da411458e87d32438dc14fce5a3313ed0c967e/ovo/mmuhack.c#L21
+ 
+@@ -188,6 +189,17 @@ static int ksu_patch_text_cb(void *arg)
+ 
+ int ksu_patch_text(void *dst, void *src, size_t len, int flags)
+ {
++#ifdef CONFIG_KSU_SAMSUNG_NO_PATCH_TEXT
++    pr_warn("patch_text disabled for this Samsung target: dst=0x%lx len=%zu flags=0x%x\n", (unsigned long)dst, len,
++            flags);
++    return -EOPNOTSUPP;
++#else
++    if (is_kernel_rodata((unsigned long)dst) ||
++        (len > 1 && is_kernel_rodata((unsigned long)dst + len - 1))) {
++        pr_warn_ratelimited("patch_text: refusing protected rodata %p (%zu bytes)\n",
++                            dst, len);
++        return -EOPNOTSUPP;
++    }
+     struct patch_text_info info = {
+         .dst = dst,
+         .src = src,
+@@ -197,6 +209,7 @@ int ksu_patch_text(void *dst, void *src, size_t len, int flags)
+     };
+ 
+     return stop_machine(ksu_patch_text_cb, &info, cpu_online_mask);
++#endif
+ }
+ 
+ #endif /* __aarch64__ */
 diff --git a/kernel/hook/arm64/syscall_hook.c b/kernel/hook/arm64/syscall_hook.c
-index f8d052c3..81e76c32 100644
+index f8d052c..81e76c3 100644
 --- a/kernel/hook/arm64/syscall_hook.c
 +++ b/kernel/hook/arm64/syscall_hook.c
 @@ -48,13 +48,15 @@ static int patch_syscall_table(int nr, syscall_fn_t fn)
@@ -539,7 +577,7 @@ index f8d052c3..81e76c32 100644
  }
  
 diff --git a/kernel/hook/syscall_hook.h b/kernel/hook/syscall_hook.h
-index 944f43f6..f6abeac6 100644
+index 944f43f..f6abeac 100644
 --- a/kernel/hook/syscall_hook.h
 +++ b/kernel/hook/syscall_hook.h
 @@ -37,7 +37,7 @@ bool ksu_has_syscall_hook(int nr);
@@ -552,7 +590,7 @@ index 944f43f6..f6abeac6 100644
  // Restore syscall_table[@nr] to its original value recorded by
  // ksu_syscall_table_hook(), and remove the entry from the tracking list.
 diff --git a/kernel/hook/syscall_hook_manager.c b/kernel/hook/syscall_hook_manager.c
-index 26ca600d..537f9d32 100644
+index 26ca600..537f9d3 100644
 --- a/kernel/hook/syscall_hook_manager.c
 +++ b/kernel/hook/syscall_hook_manager.c
 @@ -5,6 +5,7 @@
@@ -905,7 +943,7 @@ index 26ca600d..537f9d32 100644
      unregister_trace_sys_enter(ksu_sys_enter_handler, NULL);
      tracepoint_synchronize_unregister();
 diff --git a/kernel/hook/tp_marker.c b/kernel/hook/tp_marker.c
-index c78bbbdd..5666403a 100644
+index c78bbbd..5666403 100644
 --- a/kernel/hook/tp_marker.c
 +++ b/kernel/hook/tp_marker.c
 @@ -7,6 +7,7 @@
@@ -927,7 +965,7 @@ index c78bbbdd..5666403a 100644
  }
 diff --git a/kernel/include/ksu_samsung_kdp.h b/kernel/include/ksu_samsung_kdp.h
 new file mode 100644
-index 00000000..9cdbc812
+index 0000000..9cdbc81
 --- /dev/null
 +++ b/kernel/include/ksu_samsung_kdp.h
 @@ -0,0 +1,24 @@
@@ -956,7 +994,7 @@ index 00000000..9cdbc812
 +
 +#endif
 diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
-index b85dbf97..256d6442 100644
+index b85dbf9..256d644 100644
 --- a/kernel/policy/app_profile.c
 +++ b/kernel/policy/app_profile.c
 @@ -15,6 +15,8 @@
@@ -989,7 +1027,7 @@ index b85dbf97..256d6442 100644
 +    ksu_samsung_defex_sync_current();
  }
 diff --git a/userspace/ksud/src/late_load.rs b/userspace/ksud/src/late_load.rs
-index 0a71aca3..823b39b9 100644
+index 0a71aca..823b39b 100644
 --- a/userspace/ksud/src/late_load.rs
 +++ b/userspace/ksud/src/late_load.rs
 @@ -1,7 +1,6 @@
@@ -1046,7 +1084,7 @@ index 0a71aca3..823b39b9 100644
      Ok(())
  }
 diff --git a/userspace/ksud/src/utils.rs b/userspace/ksud/src/utils.rs
-index d60d56e5..f8e5f393 100644
+index d60d56e..f8e5f39 100644
 --- a/userspace/ksud/src/utils.rs
 +++ b/userspace/ksud/src/utils.rs
 @@ -1,7 +1,8 @@
@@ -1131,27 +1169,3 @@ index d60d56e5..f8e5f393 100644
  pub fn create_daemon(use_init_pgrp: bool) -> Result<bool> {
      create_daemon_with(use_init_pgrp, || Ok(()))
  }
-diff --git a/kernel/hook/arm64/patch_memory.c b/kernel/hook/arm64/patch_memory.c
-index 24ee0ea3..e8ff1e26 100644
---- a/kernel/hook/arm64/patch_memory.c
-+++ b/kernel/hook/arm64/patch_memory.c
-@@ -188,6 +188,11 @@ static int ksu_patch_text_cb(void *arg)
- 
- int ksu_patch_text(void *dst, void *src, size_t len, int flags)
- {
-+#ifdef CONFIG_KSU_SAMSUNG_NO_PATCH_TEXT
-+    pr_warn("patch_text disabled for this Samsung target: dst=0x%lx len=%zu flags=0x%x\n", (unsigned long)dst, len,
-+            flags);
-+    return -EOPNOTSUPP;
-+#else
-     struct patch_text_info info = {
-         .dst = dst,
-         .src = src,
-@@ -197,6 +202,7 @@ int ksu_patch_text(void *dst, void *src, size_t len, int flags)
-     };
- 
-     return stop_machine(ksu_patch_text_cb, &info, cpu_online_mask);
-+#endif
- }
- 
- #endif /* __aarch64__ */
